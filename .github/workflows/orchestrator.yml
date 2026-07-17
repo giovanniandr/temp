@@ -37,7 +37,7 @@ permissions:
   contents: read
 
 jobs:
-  plan-matrix:
+  validate:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.validate.outputs.matrix }}
@@ -55,10 +55,10 @@ jobs:
           echo "matrix=$(jq -c '.' <<< "$RESOURCE_SELECTION")" >> "$GITHUB_OUTPUT"
 
   deploy-resource:
-    needs: plan-matrix
+    needs: validate
     strategy:
       matrix:
-        resource_type: ${{ fromJson(needs.plan-matrix.outputs.matrix) }}
+        resource_type: ${{ fromJson(needs.validate.outputs.matrix) }}
     uses: ./.github/workflows/child-deploy-resource.yml
     with:
       resource_type: ${{ matrix.resource_type }}
