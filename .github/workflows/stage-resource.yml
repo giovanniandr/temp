@@ -1,0 +1,57 @@
+name: Stage Resource
+
+on:
+  workflow_call:
+    inputs:
+      resource_type:
+        description: "Terraform resource type to stage"
+        type: string
+        required: true
+      module_repo:
+        description: "owner/repo of the module's registry-example source, looked up from modules.json by the orchestrator"
+        type: string
+        required: true
+      examples_path:
+        description: "Path within module_repo to sparse-checkout for this resource type, looked up from modules.json"
+        type: string
+        required: true
+    secrets:
+      CROSS_REPO_TOKEN:
+        required: true
+
+jobs:
+  stage-resource:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout resource module example
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.module_repo }}
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          sparse-checkout: ${{ inputs.examples_path }}
+          path: module-checkout
+
+      - name: Stage Terraform files
+        env:
+          RESOURCE_TYPE: ${{ inputs.resource_type }}
+          MODULE_REPO: ${{ inputs.module_repo }}
+          EXAMPLES_PATH: ${{ inputs.examples_path }}
+        run: |
+          set -euo pipefail
+          src="module-checkout/${EXAMPLES_PATH}"
+          if [ ! -d "$src" ]; then
+            echo "::error::No example folder found at ${EXAMPLES_PATH} in ${MODULE_REPO} for resource_type '${RESOURCE_TYPE}'"
+            exit 1
+          fi
+
+          mkdir -p staged
+          cp "${src}/main.tf" "staged/${RESOURCE_TYPE}.tf"
+          cp "${src}/variables.tf" "staged/${RESOURCE_TYPE}.variables.tf"
+          echo "== staged file (naming/module references left as-is - resolved by Terraform Cloud, not this pipeline) =="
+          cat "staged/${RESOURCE_TYPE}.tf"
+
+      - name: Upload staged artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.resource_type }}
+          path: staged/

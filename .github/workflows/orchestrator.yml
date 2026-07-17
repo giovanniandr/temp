@@ -32,11 +32,6 @@ on:
         type: string
         required: true
         default: '["vm_scale_set"]'
-      simulate_naming_violation:
-        description: "Test-only: deliberately evaluate a mismatched name to prove the policy gate blocks bad output"
-        type: boolean
-        required: false
-        default: false
 
 permissions:
   contents: read
@@ -72,26 +67,21 @@ jobs:
           echo "matrix=$(jq -c '.' <<< "$RESOURCE_SELECTION")" >> "$GITHUB_OUTPUT"
           echo "modules=$(jq -c '.' modules.json)" >> "$GITHUB_OUTPUT"
 
-  deploy-resource:
+  stage-resource:
     needs: validate
     strategy:
       matrix:
         resource_type: ${{ fromJson(needs.validate.outputs.matrix) }}
-    uses: ./.github/workflows/child-deploy-resource.yml
+    uses: ./.github/workflows/stage-resource.yml
     with:
       resource_type: ${{ matrix.resource_type }}
       module_repo: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].repo }}
       examples_path: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].examples_path }}
-      azurerm_resource_type: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].azurerm_resource_type }}
-      appl_name: ${{ inputs.appl_name }}
-      env: ${{ inputs.env }}
-      region: ${{ inputs.region }}
-      simulate_naming_violation: ${{ inputs.simulate_naming_violation }}
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
 
   finalize:
-    needs: deploy-resource
+    needs: stage-resource
     runs-on: ubuntu-latest
     permissions:
       contents: write
