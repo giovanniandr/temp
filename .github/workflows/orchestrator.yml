@@ -29,10 +29,10 @@ on:
           - eastus2
           - centralus
       resource_selection:
-        description: 'JSON array (as a string) of resource types to scaffold, e.g. ["vm_scale_set","storage_account"]'
+        description: 'A single resource type (e.g. vm_scale_set) or a JSON array of resource types, e.g. ["vm_scale_set","storage_account"]'
         type: string
         required: true
-        default: '["vm_scale_set"]'
+        default: 'vm_scale_set'
 
 permissions:
   contents: read
@@ -53,19 +53,34 @@ jobs:
           RESOURCE_SELECTION: ${{ inputs.resource_selection }}
         run: |
           set -euo pipefail
-          if ! jq -e 'type == "array" and length > 0' <<< "$RESOURCE_SELECTION" > /dev/null 2>&1; then
-            echo "::error::resource_selection must be a JSON array with at least one element, e.g. [\"vm_scale_set\"]. Got: ${RESOURCE_SELECTION}"
-            exit 1
+
+          if [[ "$RESOURCE_SELECTION" == \[* ]]; then
+            # Array format, e.g. ["vm_scale_set","storage_account"]
+            if ! jq -e 'type == "array" and length > 0' <<< "$RESOURCE_SELECTION" > /dev/null 2>&1; then
+              echo "::error::resource_selection looks like an array but isn't valid JSON, e.g. [\"vm_scale_set\",\"storage_account\"]. Got: ${RESOURCE_SELECTION}"
+              exit 1
+            fi
+            normalized="$RESOURCE_SELECTION"
+          else
+            # Single value shorthand, e.g. vm_scale_set or "vm_scale_set" - strip
+            # surrounding quotes if present and wrap as a one-element array.
+            single="${RESOURCE_SELECTION%\"}"
+            single="${single#\"}"
+            if [ -z "$single" ]; then
+              echo "::error::resource_selection cannot be empty. Provide a single resource type (e.g. vm_scale_set) or a JSON array (e.g. [\"vm_scale_set\",\"storage_account\"])."
+              exit 1
+            fi
+            normalized=$(jq -c -n --arg r "$single" '[$r]')
           fi
 
           unknown=$(jq -c --slurpfile modules modules.json \
-            '[ .[] | select(. as $r | $modules[0] | has($r) | not) ]' <<< "$RESOURCE_SELECTION")
+            '[ .[] | select(. as $r | $modules[0] | has($r) | not) ]' <<< "$normalized")
           if [ "$unknown" != "[]" ]; then
             echo "::error::resource_selection contains resource type(s) not found in modules.json: ${unknown}"
             exit 1
           fi
 
-          echo "matrix=$(jq -c '.' <<< "$RESOURCE_SELECTION")" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -c '.' <<< "$normalized")" >> "$GITHUB_OUTPUT"
           echo "modules=$(jq -c '.' modules.json)" >> "$GITHUB_OUTPUT"
 
   bootstrap:
