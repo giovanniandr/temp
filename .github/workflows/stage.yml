@@ -1,57 +1,58 @@
-name: Stage Resource
-
+name: Stage Resources
 on:
   workflow_call:
     inputs:
-      resource_type:
-        description: "Terraform resource type to stage"
-        type: string
+      resource_name:
+        description: 'Resource name'
         required: true
-      module_source:
-        description: "owner/repo of the module's registry-example source, looked up from modules.json by the orchestrator"
         type: string
+      source:
+        description: 'Source of the resource'
         required: true
-      module_path:
-        description: "Path within module_source to sparse-checkout for this resource type, looked up from modules.json"
         type: string
+      path:
+        description: 'Path to the resource example folder'
         required: true
+        type: string
     secrets:
-      CROSS_REPO_TOKEN:
+      PAT_TOKEN:
         required: true
 
 jobs:
   stage:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout resource module example
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.module_source }}
-          token: ${{ secrets.CROSS_REPO_TOKEN }}
-          sparse-checkout: ${{ inputs.module_path }}
+          repository: ${{ inputs.source }}
+          token: ${{ secrets.PAT_TOKEN }}
+          sparse-checkout: ${{ inputs.path }}
           path: module-checkout
 
-      - name: Stage Terraform files
+      - name: Stage Resource
         env:
-          RESOURCE_TYPE: ${{ inputs.resource_type }}
-          MODULE_SOURCE: ${{ inputs.module_source }}
-          MODULE_PATH: ${{ inputs.module_path }}
+          RESOURCE_NAME: ${{ inputs.resource_name }}
+          SOURCE: ${{ inputs.source }}
+          RESOURCE_PATH: ${{ inputs.path }}
         run: |
+          echo "Staging resource: ${{ inputs.resource_name }}"
+          echo "Source: ${{ inputs.source }}"
+          echo "Path: ${{ inputs.path }}"
           set -euo pipefail
-          src="module-checkout/${MODULE_PATH}"
+          src="module-checkout/${RESOURCE_PATH}"
           if [ ! -d "$src" ]; then
-            echo "::error::No example folder found at ${MODULE_PATH} in ${MODULE_SOURCE} for resource_type '${RESOURCE_TYPE}'"
+            echo "Error: Source path '$src' does not exist or is not a directory."
             exit 1
           fi
 
           mkdir -p staged
-          cp "${src}/main.tf" "staged/${RESOURCE_TYPE}.tf"
-          cp "${src}/variables.tf" "staged/${RESOURCE_TYPE}.variables.tf"
-          echo "== staged file (naming/module references left as-is - resolved by Terraform Cloud, not this pipeline) =="
-          cat "staged/${RESOURCE_TYPE}.tf"
+          cp "${src}/main.tf" "staged/${RESOURCE_NAME}.tf"
+          cp "${src}/variables.tf" "staged/${RESOURCE_NAME}.variables.tf"
+          cat "staged/${RESOURCE_NAME}.tf"
 
-      - name: Upload staged artifact
+      - name: Upload staged files
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.resource_type }}
+          name: ${{ inputs.resource_name }}
           path: staged/

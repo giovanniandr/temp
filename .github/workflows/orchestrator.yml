@@ -1,17 +1,16 @@
-name: Orchestrator - Scaffold Terraform Resources
-
+name: Orchestrator
 on:
   workflow_dispatch:
     inputs:
       application_name:
-        description: "Application name"
-        type: string
+        description: 'Application name'
         required: true
+        default: 'vm_scale_set'
       environment:
-        description: "Target environment"
-        type: choice
+        description: 'Environment'
         required: true
-        default: dev
+        type: choice
+        default: 'dev'
         options:
           - sbx
           - dev
@@ -22,17 +21,16 @@ on:
           - prod
       region:
         description: "Azure region"
-        type: choice
         required: true
+        type: choice
         default: eastus2
         options:
           - eastus2
           - centralus
       resource_selection:
-        description: 'A single resource type (e.g. vm_scale_set) or a JSON array of resource types, e.g. ["vm_scale_set","storage_account"]'
-        type: string
+        description: 'Single resource or multiple resources using array format, e.g. ["vm_scale_set", "storage_account"]'
         required: true
-        default: 'vm_scale_set'
+        type: string
 
 permissions:
   contents: read
@@ -47,41 +45,45 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate resource_selection against modules.json
+      - name: Validate resource selection
         id: validate
         env:
           RESOURCE_SELECTION: ${{ inputs.resource_selection }}
         run: |
           set -euo pipefail
 
-          if [[ "$RESOURCE_SELECTION" == \[* ]]; then
-            # Array format, e.g. ["vm_scale_set","storage_account"]
-            if ! jq -e 'type == "array" and length > 0' <<< "$RESOURCE_SELECTION" > /dev/null 2>&1; then
-              echo "::error::resource_selection looks like an array but isn't valid JSON, e.g. [\"vm_scale_set\",\"storage_account\"]. Got: ${RESOURCE_SELECTION}"
+          if [[ "$RESOURCE_SELECTION" == \[*\] ]]; then
+            echo "Resource selection is in array format."
+            if ! jq -e 'type == "array"' <<< "$RESOURCE_SELECTION" > /dev/null; then
+              echo "Error: Resource selection must be a valid JSON array."
               exit 1
             fi
             normalized="$RESOURCE_SELECTION"
           else
-            # Single value shorthand, e.g. vm_scale_set or "vm_scale_set" - strip
-            # surrounding quotes if present and wrap as a one-element array.
-            single="${RESOURCE_SELECTION%\"}"
-            single="${single#\"}"
-            if [ -z "$single" ]; then
-              echo "::error::resource_selection cannot be empty. Provide a single resource type (e.g. vm_scale_set) or a JSON array (e.g. [\"vm_scale_set\",\"storage_account\"])."
+            echo "Resource selection is a single resource."
+            normalized="${RESOURCE_SELECTION%\"}"
+            normalized="${normalized#\"}"
+            if [ -z "$normalized" ]; then
+              echo "Error: Resource selection cannot be empty."
               exit 1
             fi
-            normalized=$(jq -c -n --arg r "$single" '[$r]')
+            normalized=$(jq -c --arg res "$normalized" '[$res]')
           fi
 
           unknown=$(jq -c --slurpfile modules modules.json \
-            '[ .[] | select(. as $r | $modules[0] | has($r) | not) ]' <<< "$normalized")
-          if [ "$unknown" != "[]" ]; then
-            echo "::error::resource_selection contains resource type(s) not found in modules.json: ${unknown}"
+            '[ .[] | select(. as $item | $modules[0] | has($item) | not) ]' <<< "$normalized")
+          if [ "$(jq length <<< "$unknown")" -gt 0 ]; then
+            echo "Error: Unknown resource types: $(jq -r '.[]' <<< "$unknown")"
             exit 1
           fi
 
           echo "matrix=$(jq -c '.' <<< "$normalized")" >> "$GITHUB_OUTPUT"
           echo "modules=$(jq -c '.' modules.json)" >> "$GITHUB_OUTPUT"
+
+          echo "Application Name: ${{ inputs.application_name }}"
+          echo "Environment: ${{ inputs.environment }}"
+          echo "Region: ${{ inputs.region }}"
+          echo "Resource Selection: ${{ inputs.resource_selection }}"
 
   bootstrap:
     runs-on: ubuntu-latest
@@ -90,43 +92,39 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Render core templates
+      - name: Bootstrap orchestrator workspace
         env:
           APPLICATION_NAME: ${{ inputs.application_name }}
           ENVIRONMENT: ${{ inputs.environment }}
           REGION: ${{ inputs.region }}
         run: |
           set -euo pipefail
-          mkdir -p staged
+          mkdir -p artifacts
           for tmpl in templates/core/*.tmpl; do
-            out="staged/$(basename "${tmpl%.tmpl}")"
+            out="${{ github.workspace }}/artifacts/$(basename "${tmpl%.tmpl}")"
             envsubst < "$tmpl" > "$out"
           done
-          echo "== rendered core files =="
-          for f in staged/*; do
-            echo "--- $f ---"
-            cat "$f"
-          done
+          echo "Bootstrap completed. Artifacts copied to ${{ github.workspace }}/artifacts"
 
-      - name: Upload bootstrap artifact
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: bootstrap
-          path: staged/
+          name: orchestrator-artifacts
+          path: ${{ github.workspace }}/artifacts
 
   stage:
     name: ${{ matrix.resource_type }}
     needs: Validate
     strategy:
       matrix:
-        resource_type: ${{ fromJson(needs.Validate.outputs.matrix) }}
+        resource_type: ${{ fromJSON(needs.Validate.outputs.matrix) }}
     uses: ./.github/workflows/stage.yml
     with:
-      resource_type: ${{ matrix.resource_type }}
-      module_source: ${{ fromJson(needs.Validate.outputs.modules)[matrix.resource_type].source }}
-      module_path: ${{ fromJson(needs.Validate.outputs.modules)[matrix.resource_type].path }}
+      resource_name: ${{ matrix.resource_type }}
+      source: ${{ fromJSON(needs.Validate.outputs.modules)[matrix.resource_type].source }}
+      path: ${{ fromJSON(needs.Validate.outputs.modules)[matrix.resource_type].path }}
     secrets:
-      CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+      PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
 
   finalize:
     needs: [bootstrap, stage]
@@ -138,62 +136,69 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download all staged artifacts
+      - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
-          path: ${{ runner.temp }}/downloaded
+          path: ${{ github.workspace }}/artifacts
 
-      - name: Place staged files into workspace path
+      - name: Setup workspace
+        id: setup
         env:
           APPLICATION_NAME: ${{ inputs.application_name }}
-          TARGET_ENV: ${{ inputs.environment }}
+          ENVIRONMENT: ${{ inputs.environment }}
           REGION: ${{ inputs.region }}
-          DOWNLOAD_DIR: ${{ runner.temp }}/downloaded
+          DOWNLOAD_DIR: ${{ github.workspace }}/artifacts
         run: |
           set -euo pipefail
-          dest="${APPLICATION_NAME}/${TARGET_ENV}_${REGION}"
+          # Create a directory for the orchestrator workspace
+          dest="${APPLICATION_NAME}_${ENVIRONMENT}_${REGION}"
           mkdir -p "$dest"
           find "$DOWNLOAD_DIR" -type f \( -name '*.tf' -o -name '*.tfvars' \) -exec cp {} "$dest/" \;
-          find "$dest" -type f | sort
+          git add "$dest"
+          if git diff --cached --quiet; then
+            echo "No changes detected in the orchestrator workspace."
+            exit 0
+          else
+            echo "Changes detected in the orchestrator workspace."
+          fi
 
       - name: Check for changes
         id: changes
         env:
           APPLICATION_NAME: ${{ inputs.application_name }}
-          TARGET_ENV: ${{ inputs.environment }}
+          ENVIRONMENT: ${{ inputs.environment }}
           REGION: ${{ inputs.region }}
         run: |
           set -euo pipefail
-          dest="${APPLICATION_NAME}/${TARGET_ENV}_${REGION}"
-          git add "$dest"
+          dest="${APPLICATION_NAME}_${ENVIRONMENT}_${REGION}"
           if git diff --cached --quiet; then
-            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No changes detected in the orchestrator workspace."
           else
-            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Changes detected in the orchestrator workspace."
           fi
 
-      - name: Create branch, commit, and open PR
-        if: steps.changes.outputs.has_changes == 'true'
+      - name: Commit orchestrator changes
+        if: steps.changes.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLICATION_NAME: ${{ inputs.application_name }}
-          TARGET_ENV: ${{ inputs.environment }}
+          ENVIRONMENT: ${{ inputs.environment }}
           REGION: ${{ inputs.region }}
-          RESOURCE_SELECTION: ${{ inputs.resource_selection }}
         run: |
           set -euo pipefail
-          branch="scaffold/${APPLICATION_NAME}-${TARGET_ENV}-${REGION}-${GITHUB_RUN_ID}"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          dest="${APPLICATION_NAME}_${ENVIRONMENT}_${REGION}"
+          branch="orchestrator/${APPLICATION_NAME}_${ENVIRONMENT}_${REGION}"
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
           git checkout -b "$branch"
-          git commit -m "Scaffold Terraform resources for ${APPLICATION_NAME} (${TARGET_ENV}/${REGION})"
-          git push origin "$branch"
-          gh pr create \
-            --title "Scaffold Terraform resources for ${APPLICATION_NAME} (${TARGET_ENV}/${REGION})" \
-            --body "Automated scaffold from orchestrator workflow. Resource types: ${RESOURCE_SELECTION}" \
-            --base "${GITHUB_REF_NAME}" \
-            --head "$branch"
+          git add "$dest"
+          git commit -m "Orchestrator changes for $APPLICATION_NAME in $ENVIRONMENT"
+          git push --set-upstream origin "$branch"
+          gh pr create --title "Orchestrator changes for $APPLICATION_NAME in $ENVIRONMENT" --body "This pull request contains orchestrator changes."
 
       - name: No changes to commit
-        if: steps.changes.outputs.has_changes == 'false'
-        run: echo "No changes detected — skipping commit and PR creation."
+        if: steps.setup.outcome == 'success' && steps.changes.outputs.changed == 'false'
+        run: |
+          echo "No changes to commit for the orchestrator workspace."
