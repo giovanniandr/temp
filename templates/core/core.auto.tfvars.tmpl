@@ -1,0 +1,16 @@
+global = {
+  location = "${REGION}"
+  tags = {
+    environment = "${ENVIRONMENT}"
+  }
+}
+
+resource_groups = {
+  main = {
+    name     = "rg-${APPLICATION_NAME}-${ENVIRONMENT}-${REGION}"
+    location = "${REGION}"
+    tags = {
+      environment = "${ENVIRONMENT}"
+    }
+  }
+}
