@@ -67,7 +67,7 @@ jobs:
               echo "Error: Resource selection cannot be empty."
               exit 1
             fi
-            normalized=$(jq -c --arg res "$normalized" '[$res]')
+            normalized=$(jq -cn --arg res "$normalized" '[$res]')
           fi
 
           unknown=$(jq -c --slurpfile modules modules.json \
@@ -102,7 +102,7 @@ jobs:
           mkdir -p artifacts
           for tmpl in templates/core/*.tmpl; do
             out="${{ github.workspace }}/artifacts/$(basename "${tmpl%.tmpl}")"
-            envsubst < "$tmpl" > "$out"
+            envsubst '$APPLICATION_NAME $ENVIRONMENT $REGION' < "$tmpl" > "$out"
           done
           echo "Bootstrap completed. Artifacts copied to ${{ github.workspace }}/artifacts"
 
