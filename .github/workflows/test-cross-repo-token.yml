@@ -4,6 +4,20 @@ on:
   workflow_dispatch:
 
 jobs:
+  diagnose-token:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Identify token owner and repo visibility
+        env:
+          GH_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          echo "== Token identity (whoami) =="
+          gh api user --jq '.login' || echo "::warning::/user lookup failed with the above status"
+          echo "== naming-convention-module, as seen by this token =="
+          gh api repos/giovanniandr/naming-convention-module --jq '{full_name, private, permissions}' || echo "::warning::naming-convention-module lookup failed with the above status"
+          echo "== policy-as-code, as seen by this token =="
+          gh api repos/giovanniandr/policy-as-code --jq '{full_name, private, permissions}' || echo "::warning::policy-as-code lookup failed with the above status"
+
   test-naming-repo:
     runs-on: ubuntu-latest
     steps:
