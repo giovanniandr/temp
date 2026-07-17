@@ -4,6 +4,20 @@ on:
   workflow_dispatch:
 
 jobs:
+  diagnose-pat-token:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Identify PAT_TOKEN owner and repo visibility
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          echo "== Token identity (whoami) =="
+          gh api user --jq '.login' || echo "::warning::/user lookup failed with the above status"
+          echo "== terraform-azurerm-vm-scale-set, as seen by this token =="
+          gh api repos/giovanniandr/terraform-azurerm-vm-scale-set --jq '{full_name, private, permissions}' || echo "::warning::repo lookup failed with the above status"
+          echo "== terraform-azurerm-vm-scale-set Contents API =="
+          gh api repos/giovanniandr/terraform-azurerm-vm-scale-set/contents/main.tf --jq '{name, path}' || echo "::warning::Contents API call failed with the above status"
+
   diagnose-token:
     runs-on: ubuntu-latest
     steps:
