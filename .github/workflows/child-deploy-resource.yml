@@ -15,6 +15,10 @@ on:
         description: "Path within module_repo to sparse-checkout for this resource type, looked up from modules.json"
         type: string
         required: true
+      azurerm_resource_type:
+        description: "azurerm_* resource type string this resource type maps to, looked up from modules.json, used for policy evaluation"
+        type: string
+        required: true
       appl_name:
         description: "Application name, used to resolve the naming convention"
         type: string
@@ -147,6 +151,7 @@ jobs:
       - name: Evaluate naming policy against resolved name
         env:
           RESOURCE_TYPE: ${{ inputs.resource_type }}
+          AZURERM_RESOURCE_TYPE: ${{ inputs.azurerm_resource_type }}
           SIMULATE_VIOLATION: ${{ inputs.simulate_naming_violation }}
         run: |
           set -euo pipefail
@@ -155,13 +160,7 @@ jobs:
           # is evaluated here - general/tagging.rego is checked out per spec but
           # is still a placeholder with no meaningful rule to run synthetic input
           # against yet.
-          case "$RESOURCE_TYPE" in
-            vm_scale_set) azurerm_resource_type="azurerm_linux_virtual_machine_scale_set" ;;
-            *)
-              echo "::error::No azurerm_* resource type mapping defined for resource_type '${RESOURCE_TYPE}' - policy evaluation cannot proceed"
-              exit 1
-              ;;
-          esac
+          azurerm_resource_type="$AZURERM_RESOURCE_TYPE"
 
           actual_name="${resolved_name}"
           if [ "$SIMULATE_VIOLATION" = "true" ]; then

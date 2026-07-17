@@ -82,6 +82,7 @@ jobs:
       resource_type: ${{ matrix.resource_type }}
       module_repo: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].repo }}
       examples_path: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].examples_path }}
+      azurerm_resource_type: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].azurerm_resource_type }}
       appl_name: ${{ inputs.appl_name }}
       env: ${{ inputs.env }}
       region: ${{ inputs.region }}
