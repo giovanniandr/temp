@@ -7,6 +7,9 @@ on:
         description: "Terraform resource type to stage (must match a folder under templates/)"
         type: string
         required: true
+    secrets:
+      CROSS_REPO_TOKEN:
+        required: true
 
 jobs:
   stage-resource:
@@ -29,6 +32,28 @@ jobs:
           cp "${src}/main.tf" "staged/${RESOURCE_TYPE}.tf"
           cp "${src}/variables.tf" "staged/${RESOURCE_TYPE}.variables.tf"
           ls -la staged
+
+      - name: Checkout resource-specific policy folder
+        uses: actions/checkout@v4
+        with:
+          repository: giovanniandr/policy-as-code
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          sparse-checkout: ${{ inputs.resource_type }}
+          path: policy-checkout
+
+      - name: Stage resource-specific policy files
+        env:
+          RESOURCE_TYPE: ${{ inputs.resource_type }}
+        run: |
+          set -euo pipefail
+          src="policy-checkout/${RESOURCE_TYPE}"
+          if [ ! -d "$src" ]; then
+            echo "::error::No policy folder found at ${src} in policy-as-code for resource_type '${RESOURCE_TYPE}'"
+            exit 1
+          fi
+          mkdir -p "staged/policy/${RESOURCE_TYPE}"
+          cp "${src}"/*.rego "staged/policy/${RESOURCE_TYPE}/"
+          ls -la "staged/policy/${RESOURCE_TYPE}"
 
       - name: Upload staged artifact
         uses: actions/upload-artifact@v4

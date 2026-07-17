@@ -54,6 +54,40 @@ jobs:
           fi
           echo "matrix=$(jq -c '.' <<< "$RESOURCE_SELECTION")" >> "$GITHUB_OUTPUT"
 
+  bootstrap:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Stage core Terraform files
+        run: |
+          set -euo pipefail
+          mkdir -p staged
+          cp templates/core/naming.tf staged/naming.tf
+
+      - name: Checkout general policy folder
+        uses: actions/checkout@v4
+        with:
+          repository: giovanniandr/policy-as-code
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          sparse-checkout: general
+          path: policy-checkout
+
+      - name: Stage general policy files
+        run: |
+          set -euo pipefail
+          mkdir -p staged/policy/general
+          cp policy-checkout/general/*.rego staged/policy/general/
+          ls -la staged/policy/general
+
+      - name: Upload core artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: core
+          path: staged/
+
   deploy-resource:
     needs: validate
     strategy:
@@ -62,9 +96,11 @@ jobs:
     uses: ./.github/workflows/child-deploy-resource.yml
     with:
       resource_type: ${{ matrix.resource_type }}
+    secrets:
+      CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
 
   finalize:
-    needs: deploy-resource
+    needs: [bootstrap, deploy-resource]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -88,8 +124,18 @@ jobs:
           set -euo pipefail
           dest="${APPL_NAME}/${TARGET_ENV}_${REGION}"
           mkdir -p "$dest"
-          find "$DOWNLOAD_DIR" -type f -name '*.tf' -exec cp {} "$dest/" \;
-          ls -la "$dest"
+
+          # Terraform files land flat at the workspace root.
+          find "$DOWNLOAD_DIR" -type f -name '*.tf' -not -path '*/policy/*' -exec cp {} "$dest/" \;
+
+          # Policy files keep their general/<x> or <resource_type>/<x> structure under policy/.
+          find "$DOWNLOAD_DIR" -type f -path '*/policy/*' | while read -r f; do
+            rel="${f#*/policy/}"
+            mkdir -p "$dest/policy/$(dirname "$rel")"
+            cp "$f" "$dest/policy/$rel"
+          done
+
+          find "$dest" -type f | sort
 
       - name: Check for changes
         id: changes
