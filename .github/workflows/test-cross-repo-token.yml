@@ -1,0 +1,37 @@
+name: Test cross-repo token
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-naming-repo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout naming-convention-module
+        uses: actions/checkout@v4
+        with:
+          repository: giovanniandr/naming-convention-module
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+      - run: ls -la
+
+  test-policy-repo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout policy-as-code (general only)
+        uses: actions/checkout@v4
+        with:
+          repository: giovanniandr/policy-as-code
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          sparse-checkout: general
+      - run: ls -la general
+
+  test-policy-repo-resource-folder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout policy-as-code (vm_scale_set only)
+        uses: actions/checkout@v4
+        with:
+          repository: giovanniandr/policy-as-code
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          sparse-checkout: vm_scale_set
+      - run: ls -la vm_scale_set
