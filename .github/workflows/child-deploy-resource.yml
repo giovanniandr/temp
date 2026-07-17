@@ -47,6 +47,11 @@ jobs:
           token: ${{ secrets.CROSS_REPO_TOKEN }}
           path: naming-checkout
 
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
       - name: Resolve naming convention via terraform plan
         env:
           APPL_NAME: ${{ inputs.appl_name }}
