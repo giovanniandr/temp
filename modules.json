@@ -1,10 +1,10 @@
 {
   "vm_scale_set": {
-    "repo": "giovanniandr/terraform-azurerm-vm-scale-set",
-    "examples_path": "examples/vm_scale_set"
+    "source": "giovanniandr/terraform-azurerm-vm-scale-set",
+    "path": "examples/vm_scale_set"
   },
   "storage_account": {
-    "repo": "giovanniandr/terraform-azurerm-storage-account",
-    "examples_path": "examples/storage_account"
+    "source": "giovanniandr/terraform-azurerm-storage-account",
+    "path": "examples/storage_account"
   }
 }

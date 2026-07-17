@@ -3,14 +3,15 @@ name: Orchestrator - Scaffold Terraform Resources
 on:
   workflow_dispatch:
     inputs:
-      appl_name:
+      application_name:
         description: "Application name"
         type: string
         required: true
-      env:
+      environment:
         description: "Target environment"
         type: choice
         required: true
+        default: dev
         options:
           - sbx
           - dev
@@ -37,7 +38,7 @@ permissions:
   contents: read
 
 jobs:
-  validate:
+  Validate:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.validate.outputs.matrix }}
@@ -67,22 +68,22 @@ jobs:
           echo "matrix=$(jq -c '.' <<< "$RESOURCE_SELECTION")" >> "$GITHUB_OUTPUT"
           echo "modules=$(jq -c '.' modules.json)" >> "$GITHUB_OUTPUT"
 
-  stage-resource:
+  stage:
     name: ${{ matrix.resource_type }}
-    needs: validate
+    needs: Validate
     strategy:
       matrix:
-        resource_type: ${{ fromJson(needs.validate.outputs.matrix) }}
-    uses: ./.github/workflows/stage-resource.yml
+        resource_type: ${{ fromJson(needs.Validate.outputs.matrix) }}
+    uses: ./.github/workflows/stage.yml
     with:
       resource_type: ${{ matrix.resource_type }}
-      module_repo: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].repo }}
-      examples_path: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].examples_path }}
+      module_source: ${{ fromJson(needs.Validate.outputs.modules)[matrix.resource_type].source }}
+      module_path: ${{ fromJson(needs.Validate.outputs.modules)[matrix.resource_type].path }}
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
 
   finalize:
-    needs: stage-resource
+    needs: stage
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -98,13 +99,13 @@ jobs:
 
       - name: Place staged files into workspace path
         env:
-          APPL_NAME: ${{ inputs.appl_name }}
-          TARGET_ENV: ${{ inputs.env }}
+          APPLICATION_NAME: ${{ inputs.application_name }}
+          TARGET_ENV: ${{ inputs.environment }}
           REGION: ${{ inputs.region }}
           DOWNLOAD_DIR: ${{ runner.temp }}/downloaded
         run: |
           set -euo pipefail
-          dest="${APPL_NAME}/${TARGET_ENV}_${REGION}"
+          dest="${APPLICATION_NAME}/${TARGET_ENV}_${REGION}"
           mkdir -p "$dest"
           find "$DOWNLOAD_DIR" -type f -name '*.tf' -exec cp {} "$dest/" \;
           find "$dest" -type f | sort
@@ -112,12 +113,12 @@ jobs:
       - name: Check for changes
         id: changes
         env:
-          APPL_NAME: ${{ inputs.appl_name }}
-          TARGET_ENV: ${{ inputs.env }}
+          APPLICATION_NAME: ${{ inputs.application_name }}
+          TARGET_ENV: ${{ inputs.environment }}
           REGION: ${{ inputs.region }}
         run: |
           set -euo pipefail
-          dest="${APPL_NAME}/${TARGET_ENV}_${REGION}"
+          dest="${APPLICATION_NAME}/${TARGET_ENV}_${REGION}"
           git add "$dest"
           if git diff --cached --quiet; then
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
@@ -129,20 +130,20 @@ jobs:
         if: steps.changes.outputs.has_changes == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPL_NAME: ${{ inputs.appl_name }}
-          TARGET_ENV: ${{ inputs.env }}
+          APPLICATION_NAME: ${{ inputs.application_name }}
+          TARGET_ENV: ${{ inputs.environment }}
           REGION: ${{ inputs.region }}
           RESOURCE_SELECTION: ${{ inputs.resource_selection }}
         run: |
           set -euo pipefail
-          branch="scaffold/${APPL_NAME}-${TARGET_ENV}-${REGION}-${GITHUB_RUN_ID}"
+          branch="scaffold/${APPLICATION_NAME}-${TARGET_ENV}-${REGION}-${GITHUB_RUN_ID}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
-          git commit -m "Scaffold Terraform resources for ${APPL_NAME} (${TARGET_ENV}/${REGION})"
+          git commit -m "Scaffold Terraform resources for ${APPLICATION_NAME} (${TARGET_ENV}/${REGION})"
           git push origin "$branch"
           gh pr create \
-            --title "Scaffold Terraform resources for ${APPL_NAME} (${TARGET_ENV}/${REGION})" \
+            --title "Scaffold Terraform resources for ${APPLICATION_NAME} (${TARGET_ENV}/${REGION})" \
             --body "Automated scaffold from orchestrator workflow. Resource types: ${RESOURCE_SELECTION}" \
             --base "${GITHUB_REF_NAME}" \
             --head "$branch"

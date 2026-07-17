@@ -7,12 +7,12 @@ on:
         description: "Terraform resource type to stage"
         type: string
         required: true
-      module_repo:
+      module_source:
         description: "owner/repo of the module's registry-example source, looked up from modules.json by the orchestrator"
         type: string
         required: true
-      examples_path:
-        description: "Path within module_repo to sparse-checkout for this resource type, looked up from modules.json"
+      module_path:
+        description: "Path within module_source to sparse-checkout for this resource type, looked up from modules.json"
         type: string
         required: true
     secrets:
@@ -20,27 +20,27 @@ on:
         required: true
 
 jobs:
-  stage-resource:
+  stage:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout resource module example
         uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.module_repo }}
+          repository: ${{ inputs.module_source }}
           token: ${{ secrets.CROSS_REPO_TOKEN }}
-          sparse-checkout: ${{ inputs.examples_path }}
+          sparse-checkout: ${{ inputs.module_path }}
           path: module-checkout
 
       - name: Stage Terraform files
         env:
           RESOURCE_TYPE: ${{ inputs.resource_type }}
-          MODULE_REPO: ${{ inputs.module_repo }}
-          EXAMPLES_PATH: ${{ inputs.examples_path }}
+          MODULE_SOURCE: ${{ inputs.module_source }}
+          MODULE_PATH: ${{ inputs.module_path }}
         run: |
           set -euo pipefail
-          src="module-checkout/${EXAMPLES_PATH}"
+          src="module-checkout/${MODULE_PATH}"
           if [ ! -d "$src" ]; then
-            echo "::error::No example folder found at ${EXAMPLES_PATH} in ${MODULE_REPO} for resource_type '${RESOURCE_TYPE}'"
+            echo "::error::No example folder found at ${MODULE_PATH} in ${MODULE_SOURCE} for resource_type '${RESOURCE_TYPE}'"
             exit 1
           fi
 
