@@ -4,9 +4,26 @@ on:
   workflow_call:
     inputs:
       resource_type:
-        description: "Terraform resource type to stage (must match a folder under templates/)"
+        description: "Terraform resource type to stage (matches an examples/<resource_type> folder in the module repo)"
         type: string
         required: true
+      appl_name:
+        description: "Application name, used to resolve the naming convention"
+        type: string
+        required: true
+      env:
+        description: "Target environment, used to resolve the naming convention"
+        type: string
+        required: true
+      region:
+        description: "Azure region, used to resolve the naming convention"
+        type: string
+        required: true
+      simulate_naming_violation:
+        description: "Test-only: deliberately evaluate a mismatched name to prove the policy gate actually blocks bad output"
+        type: boolean
+        required: false
+        default: false
     secrets:
       CROSS_REPO_TOKEN:
         required: true
@@ -15,45 +32,165 @@ jobs:
   stage-resource:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout resource module example
         uses: actions/checkout@v4
+        with:
+          repository: giovanniandr/terraform-azurerm-vm-scale-set
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          sparse-checkout: examples/${{ inputs.resource_type }}
+          path: module-checkout
 
-      - name: Stage Terraform files
+      - name: Checkout naming convention module
+        uses: actions/checkout@v4
+        with:
+          repository: giovanniandr/naming-convention-module
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          path: naming-checkout
+
+      - name: Resolve naming convention via terraform plan
+        env:
+          APPL_NAME: ${{ inputs.appl_name }}
+          TARGET_ENV: ${{ inputs.env }}
+          REGION: ${{ inputs.region }}
+        run: |
+          set -euo pipefail
+
+          case "$REGION" in
+            eastus2) location_short="eus2" ;;
+            centralus) location_short="cus" ;;
+            *) echo "::error::No location_short mapping defined for region '${REGION}'"; exit 1 ;;
+          esac
+
+          cd naming-checkout
+          terraform init -input=false
+          terraform plan -input=false \
+            -var "name=${APPL_NAME}" \
+            -var "environment=${TARGET_ENV}" \
+            -var "location_short=${location_short}" \
+            -out=tfplan
+          terraform show -json tfplan > plan.json
+
+      - name: Stage Terraform files with resolved naming
         env:
           RESOURCE_TYPE: ${{ inputs.resource_type }}
         run: |
           set -euo pipefail
-          src="templates/${RESOURCE_TYPE}"
+          src="module-checkout/examples/${RESOURCE_TYPE}"
           if [ ! -d "$src" ]; then
-            echo "::error::No template folder found at ${src} for resource_type '${RESOURCE_TYPE}'"
+            echo "::error::No example folder found at ${src} in terraform-azurerm-vm-scale-set for resource_type '${RESOURCE_TYPE}'"
             exit 1
           fi
+
           mkdir -p staged
           cp "${src}/main.tf" "staged/${RESOURCE_TYPE}.tf"
           cp "${src}/variables.tf" "staged/${RESOURCE_TYPE}.variables.tf"
-          ls -la staged
 
-      - name: Checkout resource-specific policy folder
+          plan_json="naming-checkout/plan.json"
+          target="staged/${RESOURCE_TYPE}.tf"
+
+          # Discover which naming_convention reference the example file actually
+          # uses (catalog lookup vs the single "name" output) rather than assuming
+          # a shape - resolve it to a literal so the staged file has zero
+          # dependency on the naming module repo.
+          catalog_key=$(grep -oP 'module\.naming_convention\.catalog\.\K[a-z_]+(?=\.name)' "$target" || true)
+
+          if [ -n "$catalog_key" ]; then
+            resolved_name=$(jq -r --arg key "$catalog_key" '.output_changes.catalog.after[$key].name' "$plan_json")
+            if [ -z "$resolved_name" ] || [ "$resolved_name" = "null" ]; then
+              echo "::error::Naming module plan has no catalog entry for key '${catalog_key}'"
+              exit 1
+            fi
+            sed -i "s#module\.naming_convention\.catalog\.${catalog_key}\.name#\"${resolved_name}\"#" "$target"
+          elif grep -q 'module\.naming_convention\.name' "$target"; then
+            resolved_name=$(jq -r '.output_changes.name.after' "$plan_json")
+            sed -i "s#module\.naming_convention\.name#\"${resolved_name}\"#" "$target"
+          else
+            echo "::error::No module.naming_convention reference found in ${target} to resolve"
+            exit 1
+          fi
+
+          echo "resolved_name=${resolved_name}" >> "$GITHUB_ENV"
+          echo "catalog_key=${catalog_key}" >> "$GITHUB_ENV"
+          echo "== resolved staged file =="
+          cat "$target"
+
+      - name: Checkout policy files
         uses: actions/checkout@v4
         with:
           repository: giovanniandr/policy-as-code
           token: ${{ secrets.CROSS_REPO_TOKEN }}
-          sparse-checkout: ${{ inputs.resource_type }}
+          sparse-checkout: |
+            general
+            ${{ inputs.resource_type }}
           path: policy-checkout
 
-      - name: Stage resource-specific policy files
+      - name: Setup OPA
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+
+      - name: Evaluate naming policy against resolved name
         env:
           RESOURCE_TYPE: ${{ inputs.resource_type }}
+          SIMULATE_VIOLATION: ${{ inputs.simulate_naming_violation }}
         run: |
           set -euo pipefail
-          src="policy-checkout/${RESOURCE_TYPE}"
-          if [ ! -d "$src" ]; then
-            echo "::error::No policy folder found at ${src} in policy-as-code for resource_type '${RESOURCE_TYPE}'"
+
+          # Only the naming-convention-check policy (package main, data.main.deny)
+          # is evaluated here - general/tagging.rego is checked out per spec but
+          # is still a placeholder with no meaningful rule to run synthetic input
+          # against yet.
+          case "$RESOURCE_TYPE" in
+            vm_scale_set) azurerm_resource_type="azurerm_linux_virtual_machine_scale_set" ;;
+            *)
+              echo "::error::No azurerm_* resource type mapping defined for resource_type '${RESOURCE_TYPE}' - policy evaluation cannot proceed"
+              exit 1
+              ;;
+          esac
+
+          actual_name="${resolved_name}"
+          if [ "$SIMULATE_VIOLATION" = "true" ]; then
+            actual_name="${resolved_name}-drift"
+            echo "::warning::simulate_naming_violation is set - deliberately evaluating a mismatched name to test the policy gate"
+          fi
+
+          jq -n \
+            --arg rtype "$azurerm_resource_type" \
+            --arg actual "$actual_name" \
+            --arg key "$catalog_key" \
+            --arg expected "$resolved_name" \
+            '{
+              resource_changes: [
+                { type: $rtype, change: { after: { name: $actual } } }
+              ],
+              output_changes: {
+                naming_convention_catalog: {
+                  after: { ($key): { name: $expected } }
+                }
+              }
+            }' > synthetic-plan.json
+
+          echo "== synthetic plan input =="
+          cat synthetic-plan.json
+
+          result=$(opa eval --format=json \
+            --data policy-checkout/general \
+            --data "policy-checkout/${RESOURCE_TYPE}" \
+            --input synthetic-plan.json \
+            'data.main.deny')
+
+          echo "== opa eval result =="
+          echo "$result" | jq .
+
+          deny_count=$(echo "$result" | jq '[.result[0].expressions[0].value[]] | length')
+          if [ "$deny_count" -gt 0 ]; then
+            echo "$result" | jq -r '.result[0].expressions[0].value[]' | while read -r msg; do
+              echo "::error::${msg}"
+            done
             exit 1
           fi
-          mkdir -p "staged/policy/${RESOURCE_TYPE}"
-          cp "${src}"/*.rego "staged/policy/${RESOURCE_TYPE}/"
-          ls -la "staged/policy/${RESOURCE_TYPE}"
+
+          echo "Naming policy check passed - resolved name matches the naming convention."
 
       - name: Upload staged artifact
         uses: actions/upload-artifact@v4

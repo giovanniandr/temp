@@ -32,6 +32,11 @@ on:
         type: string
         required: true
         default: '["vm_scale_set"]'
+      simulate_naming_violation:
+        description: "Test-only: deliberately evaluate a mismatched name to prove the policy gate blocks bad output"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -54,50 +59,6 @@ jobs:
           fi
           echo "matrix=$(jq -c '.' <<< "$RESOURCE_SELECTION")" >> "$GITHUB_OUTPUT"
 
-  naming-convention:
-    needs: validate
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Stage naming convention module reference
-        run: |
-          set -euo pipefail
-          mkdir -p staged
-          cp templates/core/naming.tf staged/naming.tf
-
-      - name: Upload naming convention artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: naming-convention
-          path: staged/
-
-  policy-as-code:
-    needs: validate
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout general policy folder
-        uses: actions/checkout@v4
-        with:
-          repository: giovanniandr/policy-as-code
-          token: ${{ secrets.CROSS_REPO_TOKEN }}
-          sparse-checkout: general
-          path: policy-checkout
-
-      - name: Stage general policy files
-        run: |
-          set -euo pipefail
-          mkdir -p staged/policy/general
-          cp policy-checkout/general/*.rego staged/policy/general/
-          ls -la staged/policy/general
-
-      - name: Upload policy artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: policy-general
-          path: staged/
-
   deploy-resource:
     needs: validate
     strategy:
@@ -106,11 +67,15 @@ jobs:
     uses: ./.github/workflows/child-deploy-resource.yml
     with:
       resource_type: ${{ matrix.resource_type }}
+      appl_name: ${{ inputs.appl_name }}
+      env: ${{ inputs.env }}
+      region: ${{ inputs.region }}
+      simulate_naming_violation: ${{ inputs.simulate_naming_violation }}
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
 
   finalize:
-    needs: [naming-convention, policy-as-code, deploy-resource]
+    needs: deploy-resource
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -134,17 +99,7 @@ jobs:
           set -euo pipefail
           dest="${APPL_NAME}/${TARGET_ENV}_${REGION}"
           mkdir -p "$dest"
-
-          # Terraform files land flat at the workspace root.
-          find "$DOWNLOAD_DIR" -type f -name '*.tf' -not -path '*/policy/*' -exec cp {} "$dest/" \;
-
-          # Policy files keep their general/<x> or <resource_type>/<x> structure under policy/.
-          find "$DOWNLOAD_DIR" -type f -path '*/policy/*' | while read -r f; do
-            rel="${f#*/policy/}"
-            mkdir -p "$dest/policy/$(dirname "$rel")"
-            cp "$f" "$dest/policy/$rel"
-          done
-
+          find "$DOWNLOAD_DIR" -type f -name '*.tf' -exec cp {} "$dest/" \;
           find "$dest" -type f | sort
 
       - name: Check for changes
