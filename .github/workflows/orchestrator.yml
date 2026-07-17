@@ -68,6 +68,7 @@ jobs:
           echo "modules=$(jq -c '.' modules.json)" >> "$GITHUB_OUTPUT"
 
   stage-resource:
+    name: ${{ matrix.resource_type }}
     needs: validate
     strategy:
       matrix:
