@@ -17,6 +17,10 @@ jobs:
           gh api repos/giovanniandr/naming-convention-module --jq '{full_name, private, permissions}' || echo "::warning::naming-convention-module lookup failed with the above status"
           echo "== policy-as-code, as seen by this token =="
           gh api repos/giovanniandr/policy-as-code --jq '{full_name, private, permissions}' || echo "::warning::policy-as-code lookup failed with the above status"
+          echo "== naming-convention-module Contents API (requires Contents:Read fine-grained permission specifically) =="
+          gh api repos/giovanniandr/naming-convention-module/contents/main.tf --jq '{name, path}' || echo "::warning::Contents API call failed with the above status"
+          echo "== policy-as-code Contents API =="
+          gh api repos/giovanniandr/policy-as-code/contents/general/tagging.rego --jq '{name, path}' || echo "::warning::Contents API call failed with the above status"
 
   test-naming-repo:
     runs-on: ubuntu-latest
