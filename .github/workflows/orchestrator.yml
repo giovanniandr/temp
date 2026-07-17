@@ -1,0 +1,128 @@
+name: Orchestrator - Scaffold Terraform Resources
+
+on:
+  workflow_dispatch:
+    inputs:
+      appl_name:
+        description: "Application name"
+        type: string
+        required: true
+      env:
+        description: "Target environment"
+        type: choice
+        required: true
+        options:
+          - sbx
+          - dev
+          - test
+          - qa
+          - uat
+          - rel
+          - prod
+      region:
+        description: "Azure region"
+        type: choice
+        required: true
+        default: eastus2
+        options:
+          - eastus2
+          - centralus
+      resource_selection:
+        description: 'JSON array (as a string) of resource types to scaffold, e.g. ["vm_scale_set","storage_account"]'
+        type: string
+        required: true
+        default: '["vm_scale_set"]'
+
+permissions:
+  contents: read
+
+jobs:
+  plan-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.validate.outputs.matrix }}
+    steps:
+      - name: Validate resource_selection
+        id: validate
+        env:
+          RESOURCE_SELECTION: ${{ inputs.resource_selection }}
+        run: |
+          set -euo pipefail
+          if ! jq -e 'type == "array" and length > 0' <<< "$RESOURCE_SELECTION" > /dev/null 2>&1; then
+            echo "::error::resource_selection must be a JSON array with at least one element, e.g. [\"vm_scale_set\"]. Got: ${RESOURCE_SELECTION}"
+            exit 1
+          fi
+          echo "matrix=$(jq -c '.' <<< "$RESOURCE_SELECTION")" >> "$GITHUB_OUTPUT"
+
+  deploy-resource:
+    needs: plan-matrix
+    strategy:
+      matrix:
+        resource_type: ${{ fromJson(needs.plan-matrix.outputs.matrix) }}
+    uses: ./.github/workflows/child-deploy-resource.yml
+    with:
+      resource_type: ${{ matrix.resource_type }}
+
+  finalize:
+    needs: deploy-resource
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all staged artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+
+      - name: Place staged files into workspace path
+        env:
+          APPL_NAME: ${{ inputs.appl_name }}
+          TARGET_ENV: ${{ inputs.env }}
+          REGION: ${{ inputs.region }}
+        run: |
+          set -euo pipefail
+          dest="${APPL_NAME}/${TARGET_ENV}_${REGION}"
+          mkdir -p "$dest"
+          find downloaded -type f -name '*.tf' -exec cp {} "$dest/" \;
+          ls -la "$dest"
+
+      - name: Check for changes
+        id: changes
+        run: |
+          set -euo pipefail
+          git add -A
+          if git diff --cached --quiet; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create branch, commit, and open PR
+        if: steps.changes.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPL_NAME: ${{ inputs.appl_name }}
+          TARGET_ENV: ${{ inputs.env }}
+          REGION: ${{ inputs.region }}
+          RESOURCE_SELECTION: ${{ inputs.resource_selection }}
+        run: |
+          set -euo pipefail
+          branch="scaffold/${APPL_NAME}-${TARGET_ENV}-${REGION}-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -m "Scaffold Terraform resources for ${APPL_NAME} (${TARGET_ENV}/${REGION})"
+          git push origin "$branch"
+          gh pr create \
+            --title "Scaffold Terraform resources for ${APPL_NAME} (${TARGET_ENV}/${REGION})" \
+            --body "Automated scaffold from orchestrator workflow. Resource types: ${RESOURCE_SELECTION}" \
+            --base "${GITHUB_REF_NAME}" \
+            --head "$branch"
+
+      - name: No changes to commit
+        if: steps.changes.outputs.has_changes == 'false'
+        run: echo "No changes detected — skipping commit and PR creation."

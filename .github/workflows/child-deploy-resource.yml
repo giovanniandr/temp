@@ -1,0 +1,37 @@
+name: Child - Deploy Resource
+
+on:
+  workflow_call:
+    inputs:
+      resource_type:
+        description: "Terraform resource type to stage (must match a folder under templates/)"
+        type: string
+        required: true
+
+jobs:
+  stage-resource:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Stage Terraform files
+        env:
+          RESOURCE_TYPE: ${{ inputs.resource_type }}
+        run: |
+          set -euo pipefail
+          src="templates/${RESOURCE_TYPE}"
+          if [ ! -d "$src" ]; then
+            echo "::error::No template folder found at ${src} for resource_type '${RESOURCE_TYPE}'"
+            exit 1
+          fi
+          mkdir -p staged
+          cp "${src}/main.tf" "staged/${RESOURCE_TYPE}.tf"
+          cp "${src}/variables.tf" "staged/${RESOURCE_TYPE}.variables.tf"
+          ls -la staged
+
+      - name: Upload staged artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.resource_type }}
+          path: staged/
