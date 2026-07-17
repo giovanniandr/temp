@@ -76,9 +76,23 @@ jobs:
       - name: Download all staged artifacts
         uses: actions/download-artifact@v4
         with:
-          path: downloaded
+          path: ${{ runner.temp }}/downloaded
 
       - name: Place staged files into workspace path
+        env:
+          APPL_NAME: ${{ inputs.appl_name }}
+          TARGET_ENV: ${{ inputs.env }}
+          REGION: ${{ inputs.region }}
+          DOWNLOAD_DIR: ${{ runner.temp }}/downloaded
+        run: |
+          set -euo pipefail
+          dest="${APPL_NAME}/${TARGET_ENV}_${REGION}"
+          mkdir -p "$dest"
+          find "$DOWNLOAD_DIR" -type f -name '*.tf' -exec cp {} "$dest/" \;
+          ls -la "$dest"
+
+      - name: Check for changes
+        id: changes
         env:
           APPL_NAME: ${{ inputs.appl_name }}
           TARGET_ENV: ${{ inputs.env }}
@@ -86,15 +100,7 @@ jobs:
         run: |
           set -euo pipefail
           dest="${APPL_NAME}/${TARGET_ENV}_${REGION}"
-          mkdir -p "$dest"
-          find downloaded -type f -name '*.tf' -exec cp {} "$dest/" \;
-          ls -la "$dest"
-
-      - name: Check for changes
-        id: changes
-        run: |
-          set -euo pipefail
-          git add -A
+          git add "$dest"
           if git diff --cached --quiet; then
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
           else
