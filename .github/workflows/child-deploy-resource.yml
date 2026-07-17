@@ -4,7 +4,15 @@ on:
   workflow_call:
     inputs:
       resource_type:
-        description: "Terraform resource type to stage (matches an examples/<resource_type> folder in the module repo)"
+        description: "Terraform resource type to stage"
+        type: string
+        required: true
+      module_repo:
+        description: "owner/repo of the module's registry-example source, looked up from modules.json by the orchestrator"
+        type: string
+        required: true
+      examples_path:
+        description: "Path within module_repo to sparse-checkout for this resource type, looked up from modules.json"
         type: string
         required: true
       appl_name:
@@ -35,9 +43,9 @@ jobs:
       - name: Checkout resource module example
         uses: actions/checkout@v4
         with:
-          repository: giovanniandr/terraform-azurerm-vm-scale-set
+          repository: ${{ inputs.module_repo }}
           token: ${{ secrets.CROSS_REPO_TOKEN }}
-          sparse-checkout: examples/${{ inputs.resource_type }}
+          sparse-checkout: ${{ inputs.examples_path }}
           path: module-checkout
 
       - name: Checkout naming convention module
@@ -78,11 +86,13 @@ jobs:
       - name: Stage Terraform files with resolved naming
         env:
           RESOURCE_TYPE: ${{ inputs.resource_type }}
+          MODULE_REPO: ${{ inputs.module_repo }}
+          EXAMPLES_PATH: ${{ inputs.examples_path }}
         run: |
           set -euo pipefail
-          src="module-checkout/examples/${RESOURCE_TYPE}"
+          src="module-checkout/${EXAMPLES_PATH}"
           if [ ! -d "$src" ]; then
-            echo "::error::No example folder found at ${src} in terraform-azurerm-vm-scale-set for resource_type '${RESOURCE_TYPE}'"
+            echo "::error::No example folder found at ${EXAMPLES_PATH} in ${MODULE_REPO} for resource_type '${RESOURCE_TYPE}'"
             exit 1
           fi
 

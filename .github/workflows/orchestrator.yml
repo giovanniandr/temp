@@ -46,8 +46,12 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.validate.outputs.matrix }}
+      modules: ${{ steps.validate.outputs.modules }}
     steps:
-      - name: Validate resource_selection
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate resource_selection against modules.json
         id: validate
         env:
           RESOURCE_SELECTION: ${{ inputs.resource_selection }}
@@ -57,7 +61,16 @@ jobs:
             echo "::error::resource_selection must be a JSON array with at least one element, e.g. [\"vm_scale_set\"]. Got: ${RESOURCE_SELECTION}"
             exit 1
           fi
+
+          unknown=$(jq -c --slurpfile modules modules.json \
+            '[ .[] | select(. as $r | $modules[0] | has($r) | not) ]' <<< "$RESOURCE_SELECTION")
+          if [ "$unknown" != "[]" ]; then
+            echo "::error::resource_selection contains resource type(s) not found in modules.json: ${unknown}"
+            exit 1
+          fi
+
           echo "matrix=$(jq -c '.' <<< "$RESOURCE_SELECTION")" >> "$GITHUB_OUTPUT"
+          echo "modules=$(jq -c '.' modules.json)" >> "$GITHUB_OUTPUT"
 
   deploy-resource:
     needs: validate
@@ -67,6 +80,8 @@ jobs:
     uses: ./.github/workflows/child-deploy-resource.yml
     with:
       resource_type: ${{ matrix.resource_type }}
+      module_repo: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].repo }}
+      examples_path: ${{ fromJson(needs.validate.outputs.modules)[matrix.resource_type].examples_path }}
       appl_name: ${{ inputs.appl_name }}
       env: ${{ inputs.env }}
       region: ${{ inputs.region }}

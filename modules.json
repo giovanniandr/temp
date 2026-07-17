@@ -1,0 +1,6 @@
+{
+  "vm_scale_set": {
+    "repo": "giovanniandr/terraform-azurerm-vm-scale-set",
+    "examples_path": "examples/vm_scale_set"
+  }
+}
