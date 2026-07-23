@@ -31,6 +31,27 @@ on:
         description: 'Single resource or multiple resources using array format, e.g. ["vm_scale_set", "storage_account"]'
         required: true
         type: string
+  workflow_call:
+    inputs:
+      application_name:
+        description: 'Application name'
+        required: true
+        type: string
+      environment:
+        description: 'Environment'
+        required: true
+        type: string
+      region:
+        description: 'Azure region'
+        required: true
+        type: string
+      resource_selection:
+        description: 'Single resource or multiple resources using array format, e.g. ["vm_scale_set", "storage_account"]'
+        required: true
+        type: string
+    secrets:
+      PAT_TOKEN:
+        required: true
 
 permissions:
   contents: read
